@@ -1,0 +1,96 @@
+import React, { useEffect, useMemo, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { createClient } from '@supabase/supabase-js'
+import * as XLSX from 'xlsx'
+import './style.css'
+
+const supabase = createClient(
+  import.meta.env.VITE_SUPABASE_URL || 'https://lifpfejumzadoxntxpwe.supabase.co',
+  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || 'MISSING_KEY'
+)
+const labels = {pending:'لم يتم الاتصال', contacted:'تم الاتصال', no_answer:'لم يرد', callback:'إعادة اتصال', not_interested:'غير مهتم', converted:'تم الطلب'}
+function App() {
+  const [session,setSession] = useState(null), [profile,setProfile] = useState(null)
+  const [loading,setLoading] = useState(true), [busy,setBusy] = useState(false)
+  const [error,setError] = useState(''), [notice,setNotice] = useState('')
+  const [customers,setCustomers] = useState([]), [assignments,setAssignments] = useState([])
+  const [search,setSearch] = useState(''), [tab,setTab] = useState('home')
+  const [email,setEmail] = useState(''), [password,setPassword] = useState('')
+  const [file,setFile] = useState(null), [importResult,setImportResult] = useState(null)
+  const [selected,setSelected] = useState(null), [outcome,setOutcome] = useState('answered')
+  const [feedback,setFeedback] = useState(''), [nextAt,setNextAt] = useState('')
+  const isAdmin = profile?.role === 'admin'
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({data}) => { setSession(data.session); if (!data.session) setLoading(false) })
+    const {data:{subscription}} = supabase.auth.onAuthStateChange((_e,s) => { setSession(s); if(!s){setProfile(null);setCustomers([]);setAssignments([]);setLoading(false)} })
+    return () => subscription.unsubscribe()
+  },[])
+  useEffect(() => { if(session) loadData() },[session])
+  async function loadData() {
+    setLoading(true); setError('')
+    const {data:userData,error:userErr} = await supabase.from('profiles').select('*').eq('id',session.user.id).single()
+    if(userErr){setError('تعذر تحميل بيانات الحساب: '+userErr.message);setLoading(false);return}
+    setProfile(userData)
+    const {data:cs,error:ce} = await supabase.from('customers').select('*').order('created_at',{ascending:false}).limit(500)
+    if(ce) setError('تعذر تحميل العملاء: '+ce.message)
+    else setCustomers(cs||[])
+    const {data:as,error:ae} = await supabase.from('daily_assignments').select('*, customers(*)').order('assigned_date',{ascending:false}).limit(300)
+    if(ae) setError('تعذر تحميل المهام: '+ae.message)
+    else setAssignments(as||[])
+    setLoading(false)
+  }
+  async function login(e){e.preventDefault();setBusy(true);setError('');const {error}=await supabase.auth.signInWithPassword({email,password});if(error)setError(error.message);setBusy(false)}
+  async function logout(){await supabase.auth.signOut()}
+  const visibleCustomers = useMemo(()=>customers.filter(c=>[c.name,c.phone,c.address,c.area].filter(Boolean).join(' ').toLowerCase().includes(search.toLowerCase())),[customers,search])
+  const myTasks = assignments.filter(a=>a.employee_id===session?.user?.id)
+  async function importExcel(){
+    if(!file)return
+    setBusy(true);setError('');setNotice('');setImportResult(null)
+    try {
+      const data = await file.arrayBuffer()
+      const wb = XLSX.read(data,{type:'array'})
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''})
+      const mapped = rows.map(r=>{
+        const get = (...keys)=>{for(const k of keys){const found=Object.keys(r).find(x=>x.trim().toLowerCase()===k.toLowerCase());if(found && r[found]!== '')return String(r[found]).trim()}return ''}
+        return {name:get('name','الاسم','اسم العميل','customer_name'),phone:get('phone','الهاتف','رقم الهاتف','موبايل','mobile','رقم التليفون'),address:get('address','العنوان'),area:get('area','المنطقة'),building:get('building','المبنى'),feature:get('feature','ملاحظات'),previous_count:Number(get('previous_count','عدد الطلبات')||0)}
+      }).filter(r=>r.phone)
+      if(!mapped.length) throw new Error('لم أجد عمود هاتف مفهوم. سمّ العمود phone أو رقم الهاتف.')
+      const {data:result,error} = await supabase.rpc('import_customers',{rows:mapped,source_file:file.name})
+      if(error) throw error
+      const res=Array.isArray(result)?result[0]:result
+      setImportResult(res);setNotice('تم تنفيذ الاستيراد.');await loadData()
+    } catch(e){setError(e.message||'حدث خطأ أثناء الاستيراد')}
+    setBusy(false)
+  }
+  async function saveFollowup(){
+    if(!selected)return
+    setBusy(true);setError('')
+    const task=selected
+    const {error:e1}=await supabase.from('followups').insert({assignment_id:task.id,employee_id:session.user.id,outcome,feedback,next_contact_at:nextAt?new Date(nextAt).toISOString():null})
+    const status=outcome==='no_answer'?'no_answer':outcome==='callback'?'callback':outcome==='not_interested'?'not_interested':outcome==='converted'?'converted':'contacted'
+    const {error:e2}=await supabase.from('daily_assignments').update({status}).eq('id',task.id)
+    if(e1||e2)setError((e1||e2).message);else{setNotice('تم حفظ نتيجة المكالمة');setSelected(null);setFeedback('');setNextAt('');await loadData()}
+    setBusy(false)
+  }
+  if(loading) return <main className="center"><div className="loader"/>جاري تحميل النظام...</main>
+  if(!session) return <main className="login-wrap"><div className="brand"><div className="logo">TB</div><h1>TOP BURGER</h1><p>إدارة ومتابعة العملاء</p></div><form className="panel login" onSubmit={login}><h2>تسجيل الدخول</h2><label>البريد الإلكتروني<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="name@example.com"/></label><label>كلمة المرور<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required placeholder="••••••••"/></label><button disabled={busy}>{busy?'جاري الدخول...':'دخول'}</button>{error&&<p className="error">{error}</p>}<small>حسابات الموظفين ينشئها مدير النظام.</small></form></main>
+  return <main className="app">
+    <header className="topbar"><div><b>TOP BURGER</b><small>{profile?.full_name||session.user.email} · {isAdmin?'مدير النظام':'موظف'}</small></div><button className="ghost" onClick={logout}>خروج</button></header>
+    {(error||notice)&&<div className={error?'alert':'notice'}>{error||notice}<button onClick={()=>{setError('');setNotice('')}}>×</button></div>}
+    {isAdmin ? <>
+      <section className="welcome"><span>لوحة الإدارة</span><h1>أهلاً بيك 👋</h1><p>متابعة العملاء وأداء فريق العمل</p></section>
+      <div className="stats"><div className="stat"><strong>{customers.length}</strong><span>عملاء ظاهرون</span></div><div className="stat"><strong>{assignments.length}</strong><span>مهام مسجلة</span></div><div className="stat"><strong>{assignments.filter(a=>a.status==='pending').length}</strong><span>بانتظار الاتصال</span></div></div>
+      <nav className="tabs"><button className={tab==='home'?'active':''} onClick={()=>setTab('home')}>العملاء</button><button className={tab==='import'?'active':''} onClick={()=>setTab('import')}>استيراد Excel</button></nav>
+      {tab==='import' ? <section className="panel"><h2>إضافة عملاء من Excel</h2><p>ارفع ملف Excel وسيتم إدخال الأرقام الجديدة فقط، مع احتساب المكرر وغير الصالح من خلال قاعدة البيانات.</p><label className="file">اختيار ملف .xlsx أو .xls<input type="file" accept=".xlsx,.xls,.csv" onChange={e=>setFile(e.target.files?.[0]||null)}/></label>{file&&<p className="muted">{file.name}</p>}<button disabled={!file||busy} onClick={importExcel}>{busy?'جاري الاستيراد...':'ابدأ الاستيراد'}</button>{importResult&&<div className="result"><b>ملخص الاستيراد</b><p>جديد: {importResult.inserted??importResult.new_count??'—'}</p><p>مكرر: {importResult.duplicates??importResult.duplicate_count??'—'}</p><p>غير صالح: {importResult.invalid??importResult.invalid_count??'—'}</p></div>}</section> :
+      <section><input className="search" placeholder="ابحث بالاسم أو رقم الهاتف..." value={search} onChange={e=>setSearch(e.target.value)}/><div className="list">{visibleCustomers.map(c=><article className="customer" key={c.id}><div className="avatar">{(c.name||'؟').slice(0,1)}</div><div className="grow"><b>{c.name||'بدون اسم'}</b><span>{c.phone}</span><small>{[c.area,c.address].filter(Boolean).join(' · ')||'لا يوجد عنوان'}</small></div><span className="pill">{c.branch||'غير محدد'}</span></article>)}{!visibleCustomers.length&&<div className="empty">لا توجد نتائج</div>}</div></section>}
+    </> : <>
+      <section className="welcome"><span>مهامي اليومية</span><h1>أهلاً {profile?.full_name||''} 👋</h1><p>سجّل نتيجة كل مكالمة بعد الانتهاء منها.</p></section>
+      <div className="stats"><div className="stat"><strong>{myTasks.length}</strong><span>إجمالي المهام</span></div><div className="stat"><strong>{myTasks.filter(a=>a.status==='pending').length}</strong><span>متبقي</span></div><div className="stat"><strong>{myTasks.filter(a=>a.status!=='pending').length}</strong><span>تم التعامل</span></div></div>
+      <div className="list">{myTasks.map(a=><article className="task" key={a.id}><div className="grow"><b>{a.customers?.name||'عميل'}</b><span>{a.customers?.phone||''}</span><small>{a.customers?.address||a.customers?.area||''}</small></div><span className="pill">{labels[a.status]||a.status}</span><button className="smallbtn" onClick={()=>setSelected(a)}>تسجيل مكالمة</button></article>)}{!myTasks.length&&<div className="empty">لا توجد مهام مسندة إليك حالياً.</div>}</div>
+      {selected&&<div className="modal"><div className="panel"><button className="close" onClick={()=>setSelected(null)}>×</button><h2>نتيجة المكالمة</h2><b>{selected.customers?.name} · {selected.customers?.phone}</b><label>النتيجة<select value={outcome} onChange={e=>setOutcome(e.target.value)}><option value="answered">رد</option><option value="no_answer">لم يرد</option><option value="busy">مشغول</option><option value="callback">إعادة اتصال</option><option value="not_interested">غير مهتم</option><option value="complaint">شكوى</option><option value="positive">مهتم</option><option value="converted">تم الطلب</option></select></label><label>ملاحظات / Feedback<textarea value={feedback} onChange={e=>setFeedback(e.target.value)} placeholder="اكتب ملخص المكالمة..."/></label><label>موعد إعادة الاتصال (اختياري)<input type="datetime-local" value={nextAt} onChange={e=>setNextAt(e.target.value)}/></label><button disabled={busy} onClick={saveFollowup}>حفظ</button></div></div>}
+    </>}
+    <footer>TOP BURGER CRM · نسخة موبايل تجريبية</footer>
+  </main>
+}
+createRoot(document.getElementById('root')).render(<App/>)
