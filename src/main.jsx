@@ -5,8 +5,8 @@ import * as XLSX from 'xlsx'
 import './style.css'
 
 const supabase = createClient(
-  import.meta.env.VITE_SUPABASE_URL,
-  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
+  import.meta.env.VITE_SUPABASE_URL || 'https://lifpfejumzadoxntxpwe.supabase.co',
+  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_8LOckEXWxnomU_V9Yvgi9g_bUvtw61e'
 )
 const labels = {pending:'لم يتم الاتصال', contacted:'تم الاتصال', no_answer:'لم يرد', callback:'إعادة اتصال', not_interested:'غير مهتم', converted:'تم الطلب'}
 function App() {
