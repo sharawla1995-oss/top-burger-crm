@@ -13,6 +13,7 @@ const normalizePhone = value => String(value||'').replace(/\D/g,'')
 function App() {
   const [session,setSession] = useState(null), [profile,setProfile] = useState(null)
   const [loading,setLoading] = useState(true), [busy,setBusy] = useState(false)
+  const [installPrompt,setInstallPrompt] = useState(null), [appInstalled,setAppInstalled] = useState(false)
   const [error,setError] = useState(''), [notice,setNotice] = useState('')
   const [customers,setCustomers] = useState([]), [customerTotal,setCustomerTotal] = useState(0), [customersLoading,setCustomersLoading] = useState(false), [customersHasMore,setCustomersHasMore] = useState(false), [assignments,setAssignments] = useState([]), [employees,setEmployees] = useState([]), [followups,setFollowups] = useState([])
   const [search,setSearch] = useState(''), [tab,setTab] = useState('home')
@@ -28,6 +29,25 @@ function App() {
   const [managerEmployeeFilter,setManagerEmployeeFilter] = useState('all'), [performanceFrom,setPerformanceFrom] = useState(''), [performanceTo,setPerformanceTo] = useState('')
   const isAdmin = profile?.role === 'admin'
 
+  useEffect(() => {
+    const standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true
+    setAppInstalled(standalone)
+    const onInstallPrompt = event => { event.preventDefault(); setInstallPrompt(event) }
+    const onInstalled = () => { setAppInstalled(true); setInstallPrompt(null) }
+    window.addEventListener('beforeinstallprompt', onInstallPrompt)
+    window.addEventListener('appinstalled', onInstalled)
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(err => console.warn('PWA service worker registration failed', err))
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onInstallPrompt)
+      window.removeEventListener('appinstalled', onInstalled)
+    }
+  }, [])
+  async function installApp() {
+    if (!installPrompt) return
+    await installPrompt.prompt()
+    await installPrompt.userChoice
+    setInstallPrompt(null)
+  }
   useEffect(() => {
     supabase.auth.getSession().then(({data}) => { setSession(data.session); if (!data.session) setLoading(false) })
     const {data:{subscription}} = supabase.auth.onAuthStateChange((_e,s) => { setSession(s); if(!s){setProfile(null);setCustomers([]);setAssignments([]);setLoading(false)} })
@@ -246,7 +266,7 @@ function App() {
     setBusy(false)
   }
   if(loading) return <main className="center"><div className="loader"/>جاري تحميل النظام...</main>
-  if(!session) return <main className="login-wrap"><div className="brand"><div className="logo">TB</div><h1>TOP BURGER</h1><p>إدارة ومتابعة العملاء</p></div><form className="panel login" onSubmit={login}><h2>تسجيل الدخول</h2><label>البريد الإلكتروني<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="name@example.com"/></label><label>كلمة المرور<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required placeholder="••••••••"/></label><button disabled={busy}>{busy?'جاري الدخول...':'دخول'}</button>{error&&<p className="error">{error}</p>}<small>حسابات الموظفين ينشئها مدير النظام.</small></form></main>
+  if(!session) return <main className="login-wrap"><div className="brand"><div className="logo">TB</div><h1>TOP BURGER</h1><p>إدارة ومتابعة العملاء</p></div>{installPrompt&&!appInstalled&&<div className="install-card"><p>ثبّت التطبيق على موبايلك وافتحه من الشاشة الرئيسية.</p><button type="button" onClick={installApp}>تثبيت TOP BURGER</button></div>}<form className="panel login" onSubmit={login}><h2>تسجيل الدخول</h2><label>البريد الإلكتروني<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="name@example.com"/></label><label>كلمة المرور<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required placeholder="••••••••"/></label><button disabled={busy}>{busy?'جاري الدخول...':'دخول'}</button>{error&&<p className="error">{error}</p>}<small>حسابات الموظفين ينشئها مدير النظام.</small></form></main>
   return <main className="app">
     <header className="topbar"><div><b>TOP BURGER</b><small>{profile?.full_name||session.user.email} · {isAdmin?'مدير النظام':'موظف'}</small></div><button className="ghost" onClick={logout}>خروج</button></header>
     {(error||notice)&&<div className={error?'alert':'notice'}>{error||notice}<button onClick={()=>{setError('');setNotice('')}}>×</button></div>}
