@@ -54,7 +54,7 @@ function App() {
   async function logout(){await supabase.auth.signOut()}
   const visibleCustomers = useMemo(()=>customers.filter(c=>[c.name,c.phone,c.address,c.area].filter(Boolean).join(' ').toLowerCase().includes(search.toLowerCase())),[customers,search])
   const myTasks = assignments.filter(a=>a.employee_id===session?.user?.id)
-  const noAnswerTasks = assignments.filter(a=>a.status==='no_answer' && !blockedPhones.some(b=>b.normalized_phone===normalizePhone(a.customers?.phone)))
+  const noAnswerTasks = assignments.filter(a=>a.status==='no_answer' && a.employee_id!==reassignEmployee && !blockedPhones.some(b=>b.normalized_phone===normalizePhone(a.customers?.phone)))
   const pendingTasks = myTasks.filter(a=>a.status==='pending').sort((a,b)=>String(a.assigned_date).localeCompare(String(b.assigned_date))||Number(a.id)-Number(b.id))
   const currentTask = pendingTasks[0] || null
   async function refreshAssignmentStats(){
@@ -68,10 +68,17 @@ function App() {
   async function assignCustomers(){
     if(!assignEmployee || !chosenCustomers.length){setError('اختار الموظف والعملاء الأول.');return}
     setBusy(true);setError('');setNotice('')
-    const rows=chosenCustomers.map(customer_id=>({customer_id,employee_id:assignEmployee,assigned_by:session.user.id,assigned_date:assignDate,status:'pending'}))
+    const {data:blockedRows,error:blockedError}=await supabase.from('blocked_phones').select('normalized_phone')
+    if(blockedError){setError('تعذر التحقق من قائمة الحظر: '+blockedError.message);setBusy(false);return}
+    const {data:chosenRows,error:chosenError}=await supabase.from('customers').select('id,phone').in('id',chosenCustomers)
+    if(chosenError){setError('تعذر التحقق من العملاء المختارين: '+chosenError.message);setBusy(false);return}
+    const blockedSet=new Set((blockedRows||[]).map(x=>x.normalized_phone))
+    const safeIds=(chosenRows||[]).filter(x=>!blockedSet.has(normalizePhone(x.phone))).map(x=>x.id)
+    if(!safeIds.length){setError('كل الأرقام المختارة محظورة.');setBusy(false);return}
+    const rows=safeIds.map(customer_id=>({customer_id,employee_id:assignEmployee,assigned_by:session.user.id,assigned_date:assignDate,status:'pending'}))
     const {error}=await supabase.from('daily_assignments').upsert(rows,{onConflict:'customer_id,assigned_date',ignoreDuplicates:true})
     if(error)setError('تعذر توزيع العملاء: '+error.message)
-    else{setNotice('تم توزيع '+chosenCustomers.length+' عميل. أي عميل مسجل بالفعل في نفس التاريخ لن يتكرر.');setChosenCustomers([]);await loadData();await refreshAssignmentStats()}
+    else{setNotice('تم توزيع '+safeIds.length+' عميل. الأرقام المحظورة لم يتم إسنادها، وأي عميل مسجل بالفعل في نفس التاريخ لن يتكرر.');setChosenCustomers([]);await loadData();await refreshAssignmentStats()}
     setBusy(false)
   }
   async function randomAssignCustomers(){
