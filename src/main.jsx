@@ -13,10 +13,11 @@ function App() {
   const [session,setSession] = useState(null), [profile,setProfile] = useState(null)
   const [loading,setLoading] = useState(true), [busy,setBusy] = useState(false)
   const [error,setError] = useState(''), [notice,setNotice] = useState('')
-  const [customers,setCustomers] = useState([]), [assignments,setAssignments] = useState([])
+  const [customers,setCustomers] = useState([]), [assignments,setAssignments] = useState([]), [employees,setEmployees] = useState([])
   const [search,setSearch] = useState(''), [tab,setTab] = useState('home')
   const [email,setEmail] = useState(''), [password,setPassword] = useState('')
   const [file,setFile] = useState(null), [importResult,setImportResult] = useState(null)
+  const [assignBranch,setAssignBranch] = useState('العشرين'), [assignEmployee,setAssignEmployee] = useState(''), [assignDate,setAssignDate] = useState(new Date().toISOString().slice(0,10)), [chosenCustomers,setChosenCustomers] = useState([])
   const [selected,setSelected] = useState(null), [outcome,setOutcome] = useState('answered')
   const [feedback,setFeedback] = useState(''), [nextAt,setNextAt] = useState('')
   const isAdmin = profile?.role === 'admin'
@@ -35,6 +36,10 @@ function App() {
     const {data:cs,error:ce} = await supabase.from('customers').select('*').order('created_at',{ascending:false}).limit(500)
     if(ce) setError('تعذر تحميل العملاء: '+ce.message)
     else setCustomers(cs||[])
+    if(userData.role==='admin'){
+      const {data:es,error:ee}=await supabase.from('profiles').select('id,full_name,email,role,active').eq('role','employee').eq('active',true).order('full_name')
+      if(ee) setError('تعذر تحميل الموظفين: '+ee.message); else setEmployees(es||[])
+    }
     const {data:as,error:ae} = await supabase.from('daily_assignments').select('*, customers(*)').order('assigned_date',{ascending:false}).limit(300)
     if(ae) setError('تعذر تحميل المهام: '+ae.message)
     else setAssignments(as||[])
@@ -44,6 +49,15 @@ function App() {
   async function logout(){await supabase.auth.signOut()}
   const visibleCustomers = useMemo(()=>customers.filter(c=>[c.name,c.phone,c.address,c.area].filter(Boolean).join(' ').toLowerCase().includes(search.toLowerCase())),[customers,search])
   const myTasks = assignments.filter(a=>a.employee_id===session?.user?.id)
+  async function assignCustomers(){
+    if(!assignEmployee || !chosenCustomers.length){setError('اختار الموظف والعملاء الأول.');return}
+    setBusy(true);setError('');setNotice('')
+    const rows=chosenCustomers.map(customer_id=>({customer_id,employee_id:assignEmployee,assigned_by:session.user.id,assigned_date:assignDate,status:'pending'}))
+    const {error}=await supabase.from('daily_assignments').upsert(rows,{onConflict:'customer_id,assigned_date',ignoreDuplicates:true})
+    if(error)setError('تعذر توزيع العملاء: '+error.message)
+    else{setNotice('تم إرسال العملاء المختارين للموظف.');setChosenCustomers([]);await loadData()}
+    setBusy(false)
+  }
   async function importExcel(){
     if(!file)return
     setBusy(true);setError('');setNotice('');setImportResult(null)
@@ -81,8 +95,8 @@ function App() {
     {isAdmin ? <>
       <section className="welcome"><span>لوحة الإدارة</span><h1>أهلاً بيك 👋</h1><p>متابعة العملاء وأداء فريق العمل</p></section>
       <div className="stats"><div className="stat"><strong>{customers.length}</strong><span>عملاء ظاهرون</span></div><div className="stat"><strong>{assignments.length}</strong><span>مهام مسجلة</span></div><div className="stat"><strong>{assignments.filter(a=>a.status==='pending').length}</strong><span>بانتظار الاتصال</span></div></div>
-      <nav className="tabs"><button className={tab==='home'?'active':''} onClick={()=>setTab('home')}>العملاء</button><button className={tab==='import'?'active':''} onClick={()=>setTab('import')}>استيراد Excel</button></nav>
-      {tab==='import' ? <section className="panel"><h2>إضافة عملاء من Excel</h2><p>ارفع ملف Excel وسيتم إدخال الأرقام الجديدة فقط، مع احتساب المكرر وغير الصالح من خلال قاعدة البيانات.</p><label className="file">اختيار ملف .xlsx أو .xls<input type="file" accept=".xlsx,.xls,.csv" onChange={e=>setFile(e.target.files?.[0]||null)}/></label>{file&&<p className="muted">{file.name}</p>}<button disabled={!file||busy} onClick={importExcel}>{busy?'جاري الاستيراد...':'ابدأ الاستيراد'}</button>{importResult&&<div className="result"><b>ملخص الاستيراد</b><p>جديد: {importResult.inserted??importResult.new_count??'—'}</p><p>مكرر: {importResult.duplicates??importResult.duplicate_count??'—'}</p><p>غير صالح: {importResult.invalid??importResult.invalid_count??'—'}</p></div>}</section> :
+      <nav className="tabs"><button className={tab==='home'?'active':''} onClick={()=>setTab('home')}>العملاء</button><button className={tab==='import'?'active':''} onClick={()=>setTab('import')}>استيراد Excel</button><button className={tab==='assign'?'active':''} onClick={()=>setTab('assign')}>توزيع العملاء</button></nav>
+      {tab==='assign' ? <section className="panel"><h2>توزيع العملاء على الموظفين</h2><label>الموظف<select value={assignEmployee} onChange={e=>setAssignEmployee(e.target.value)}><option value="">اختر الموظف</option>{employees.map(emp=><option key={emp.id} value={emp.id}>{emp.full_name}</option>)}</select></label><label>الفرع<select value={assignBranch} onChange={e=>{setAssignBranch(e.target.value);setChosenCustomers([])}}><option>العشرين</option><option>الدقي</option></select></label><label>تاريخ التكليف<input type="date" value={assignDate} onChange={e=>setAssignDate(e.target.value)}/></label><p>حدد العملاء المطلوب توزيعهم:</p><div className="list">{customers.filter(c=>c.branch===assignBranch).map(c=><label className="customer" key={c.id}><input type="checkbox" checked={chosenCustomers.includes(c.id)} onChange={e=>setChosenCustomers(v=>e.target.checked?[...v,c.id]:v.filter(id=>id!==c.id))}/><div className="grow"><b>{c.name||'بدون اسم'}</b><span>{c.phone}</span><small>{c.area||c.address||''}</small></div></label>)}{!customers.some(c=>c.branch===assignBranch)&&<div className="empty">لا يوجد عملاء مسجلون لهذا الفرع حالياً. استورد ملف العملاء أولاً وتأكد من تحديد الفرع.</div>}</div><button disabled={busy||!assignEmployee||!chosenCustomers.length} onClick={assignCustomers}>توزيع {chosenCustomers.length} عميل</button></section> : tab==='import' ? <section className="panel"><h2>إضافة عملاء من Excel</h2><p>ارفع ملف Excel وسيتم إدخال الأرقام الجديدة فقط، مع احتساب المكرر وغير الصالح من خلال قاعدة البيانات.</p><label className="file">اختيار ملف .xlsx أو .xls<input type="file" accept=".xlsx,.xls,.csv" onChange={e=>setFile(e.target.files?.[0]||null)}/></label>{file&&<p className="muted">{file.name}</p>}<button disabled={!file||busy} onClick={importExcel}>{busy?'جاري الاستيراد...':'ابدأ الاستيراد'}</button>{importResult&&<div className="result"><b>ملخص الاستيراد</b><p>جديد: {importResult.inserted??importResult.new_count??'—'}</p><p>مكرر: {importResult.duplicates??importResult.duplicate_count??'—'}</p><p>غير صالح: {importResult.invalid??importResult.invalid_count??'—'}</p></div>}</section> :
       <section><input className="search" placeholder="ابحث بالاسم أو رقم الهاتف..." value={search} onChange={e=>setSearch(e.target.value)}/><div className="list">{visibleCustomers.map(c=><article className="customer" key={c.id}><div className="avatar">{(c.name||'؟').slice(0,1)}</div><div className="grow"><b>{c.name||'بدون اسم'}</b><span>{c.phone}</span><small>{[c.area,c.address].filter(Boolean).join(' · ')||'لا يوجد عنوان'}</small></div><span className="pill">{c.branch||'غير محدد'}</span></article>)}{!visibleCustomers.length&&<div className="empty">لا توجد نتائج</div>}</div></section>}
     </> : <>
       <section className="welcome"><span>مهامي اليومية</span><h1>أهلاً {profile?.full_name||''} 👋</h1><p>سجّل نتيجة كل مكالمة بعد الانتهاء منها.</p></section>
