@@ -48,7 +48,7 @@ function App() {
       const {data:fs,error:fe}=await supabase.from('followups').select('*').order('created_at',{ascending:false}).limit(1000)
       if(fe) setError('تعذر تحميل سجل الفيدباك: '+fe.message); else setFollowups(fs||[])
     }
-    const {data:as,error:ae} = await supabase.from('daily_assignments').select('*, customers(*)').order('assigned_date',{ascending:false}).limit(300)
+    const {data:as,error:ae} = await supabase.from('daily_assignments').select('*, customers(*)').order('assigned_date',{ascending:false}).limit(1000)
     if(ae) setError('تعذر تحميل المهام: '+ae.message)
     else setAssignments(as||[])
     setLoading(false)
