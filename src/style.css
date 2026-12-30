@@ -59,3 +59,16 @@ button:active{transform:scale(.98)}
 .contact-actions a{border-radius:12px}
 .alert,.notice{border-radius:14px}
 @media(max-width:370px){.performance-grid{gap:6px}.performance-grid>div{padding:8px 3px}.performance-grid strong{font-size:18px}.performance-grid small{font-size:9px}.panel{padding:14px}}
+
+
+/* Clean admin home and customer count */
+.home-dashboard{padding-bottom:10px}
+.home-dashboard .welcome{padding:20px 5px 12px}
+.home-dashboard .stats{grid-template-columns:repeat(2,minmax(0,1fr));margin:12px 0 18px}
+.home-dashboard .total-customers{grid-column:1/-1;padding:22px 12px;background:#202a38;border-color:#202a38}
+.home-dashboard .total-customers strong,.home-dashboard .total-customers span{color:#fff}
+.home-dashboard .total-customers strong{font-size:38px;line-height:1.35}
+.home-actions{display:grid;grid-template-columns:1fr;gap:10px;margin:14px 0}
+.home-actions button{min-height:52px;text-align:right;padding:14px 17px;background:#fff;color:#202a38;border:1px solid #e2e7ee;box-shadow:0 3px 12px #202a3808}
+.home-dashboard>.muted{line-height:1.8;padding:8px 3px}
+@media(min-width:520px){.home-actions{grid-template-columns:repeat(3,minmax(0,1fr))}.home-actions button{text-align:center}}
