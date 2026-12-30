@@ -9,6 +9,7 @@ const supabase = createClient(
   import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_8LOckEXWxnomU_V9Yvgi9g_bUvtw61e'
 )
 const labels = {pending:'لم يتم الاتصال', contacted:'تم الاتصال', no_answer:'لم يرد', callback:'إعادة اتصال', not_interested:'غير مهتم', converted:'تم الطلب'}
+const normalizePhone = value => String(value||'').replace(/\D/g,'')
 function App() {
   const [session,setSession] = useState(null), [profile,setProfile] = useState(null)
   const [loading,setLoading] = useState(true), [busy,setBusy] = useState(false)
@@ -20,6 +21,8 @@ function App() {
   const [assignBranch,setAssignBranch] = useState('العشرين'), [assignEmployee,setAssignEmployee] = useState(''), [assignDate,setAssignDate] = useState(new Date().toISOString().slice(0,10)), [callQuota,setCallQuota] = useState(30), [chosenCustomers,setChosenCustomers] = useState([]), [assignmentStats,setAssignmentStats] = useState({total:0,assigned:0,remaining:0})
   const [selected,setSelected] = useState(null), [outcome,setOutcome] = useState('answered')
   const [feedback,setFeedback] = useState(''), [nextAt,setNextAt] = useState('')
+  const [blockedPhones,setBlockedPhones] = useState([]), [blockPhoneInput,setBlockPhoneInput] = useState(''), [blockReason,setBlockReason] = useState('')
+  const [reassignEmployee,setReassignEmployee] = useState(''), [selectedNoAnswer,setSelectedNoAnswer] = useState([])
   const isAdmin = profile?.role === 'admin'
 
   useEffect(() => {
@@ -39,6 +42,8 @@ function App() {
     if(userData.role==='admin'){
       const {data:es,error:ee}=await supabase.from('profiles').select('id,full_name,role,active').eq('role','employee').eq('active',true).order('full_name')
       if(ee) setError('تعذر تحميل الموظفين: '+ee.message); else setEmployees(es||[])
+      const {data:bs,error:be}=await supabase.from('blocked_phones').select('*').order('created_at',{ascending:false})
+      if(be) setError('تعذر تحميل قائمة الأرقام المحظورة: '+be.message); else setBlockedPhones(bs||[])
     }
     const {data:as,error:ae} = await supabase.from('daily_assignments').select('*, customers(*)').order('assigned_date',{ascending:false}).limit(300)
     if(ae) setError('تعذر تحميل المهام: '+ae.message)
@@ -49,6 +54,7 @@ function App() {
   async function logout(){await supabase.auth.signOut()}
   const visibleCustomers = useMemo(()=>customers.filter(c=>[c.name,c.phone,c.address,c.area].filter(Boolean).join(' ').toLowerCase().includes(search.toLowerCase())),[customers,search])
   const myTasks = assignments.filter(a=>a.employee_id===session?.user?.id)
+  const noAnswerTasks = assignments.filter(a=>a.status==='no_answer' && !blockedPhones.some(b=>b.normalized_phone===normalizePhone(a.customers?.phone)))
   const pendingTasks = myTasks.filter(a=>a.status==='pending').sort((a,b)=>String(a.assigned_date).localeCompare(String(b.assigned_date))||Number(a.id)-Number(b.id))
   const currentTask = pendingTasks[0] || null
   async function refreshAssignmentStats(){
@@ -73,9 +79,10 @@ function App() {
     if(!Number.isInteger(Number(callQuota))||Number(callQuota)<1){setError('اكتب عدد مكالمات صحيح.');return}
     setBusy(true);setError('');setNotice('')
     try{
+      const blockedSet=new Set(blockedPhones.map(x=>x.normalized_phone))
       const allCustomers=[]
       for(let from=0;;from+=1000){
-        const {data,error}=await supabase.from('customers').select('id').eq('branch',assignBranch).range(from,from+999)
+        const {data,error}=await supabase.from('customers').select('id,phone').eq('branch',assignBranch).range(from,from+999)
         if(error)throw error
         allCustomers.push(...(data||[]))
         if(!data||data.length<1000)break
@@ -94,7 +101,7 @@ function App() {
         ;(data||[]).forEach(x=>todayAssigned.add(x.customer_id))
         if(!data||data.length<1000)break
       }
-      const eligible=allCustomers.filter(x=>!employeeHistory.has(x.id)&&!todayAssigned.has(x.id))
+      const eligible=allCustomers.filter(x=>!employeeHistory.has(x.id)&&!todayAssigned.has(x.id)&&!blockedSet.has(normalizePhone(x.phone)))
       for(let i=eligible.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[eligible[i],eligible[j]]=[eligible[j],eligible[i]]}
       const chosen=eligible.slice(0,Number(callQuota))
       if(!chosen.length){setNotice('الموظف خلّص كل أرقام الفرع المتاحة له، ومفيش أرقام جديدة بدون تكرار.');setBusy(false);return}
@@ -125,6 +132,31 @@ function App() {
     } catch(e){setError(e.message||'حدث خطأ أثناء الاستيراد')}
     setBusy(false)
   }
+  async function reassignNoAnswer(){
+    if(!reassignEmployee || !selectedNoAnswer.length){setError('اختار الموظف الجديد والعملاء اللي مردوش.');return}
+    setBusy(true);setError('');setNotice('')
+    const {error}=await supabase.from('daily_assignments').update({employee_id:reassignEmployee,status:'pending',assigned_by:session.user.id}).in('id',selectedNoAnswer)
+    if(error)setError('تعذر إعادة الإسناد: '+error.message)
+    else{setNotice('تم نقل '+selectedNoAnswer.length+' عميل للموظف الجديد، وسيظهروا له كمكالمات جديدة.');setSelectedNoAnswer([]);await loadData()}
+    setBusy(false)
+  }
+  async function addBlockedPhone(e){
+    e.preventDefault()
+    const normalized=normalizePhone(blockPhoneInput)
+    if(normalized.length<7){setError('اكتب رقم هاتف صحيح.');return}
+    setBusy(true);setError('');setNotice('')
+    const {error}=await supabase.from('blocked_phones').insert({normalized_phone:normalized,phone_display:blockPhoneInput.trim(),reason:blockReason.trim()||null,created_by:session.user.id})
+    if(error)setError(error.code==='23505'?'الرقم موجود بالفعل في قائمة الحظر.':'تعذر حظر الرقم: '+error.message)
+    else{setNotice('تم حظر الرقم، ولن يظهر لأي موظف أو يدخل في التوزيع.');setBlockPhoneInput('');setBlockReason('');await loadData()}
+    setBusy(false)
+  }
+  async function removeBlockedPhone(phone){
+    setBusy(true);setError('');setNotice('')
+    const {error}=await supabase.from('blocked_phones').delete().eq('normalized_phone',phone)
+    if(error)setError('تعذر إلغاء الحظر: '+error.message)
+    else{setNotice('تم إلغاء حظر الرقم.');await loadData()}
+    setBusy(false)
+  }
   async function saveFollowup(){
     if(!selected)return
     if(!feedback.trim()){setError('اكتب ملخص المكالمة في خانة Feedback قبل الانتقال للرقم التالي.');return}
@@ -144,8 +176,8 @@ function App() {
     {isAdmin ? <>
       <section className="welcome"><span>لوحة الإدارة</span><h1>أهلاً بيك 👋</h1><p>متابعة العملاء وأداء فريق العمل</p></section>
       <div className="stats"><div className="stat"><strong>{customers.length}</strong><span>عملاء ظاهرون</span></div><div className="stat"><strong>{assignments.length}</strong><span>مهام مسجلة</span></div><div className="stat"><strong>{assignments.filter(a=>a.status==='pending').length}</strong><span>بانتظار الاتصال</span></div></div>
-      <nav className="tabs"><button className={tab==='home'?'active':''} onClick={()=>setTab('home')}>العملاء</button><button className={tab==='import'?'active':''} onClick={()=>setTab('import')}>استيراد Excel</button><button className={tab==='assign'?'active':''} onClick={()=>setTab('assign')}>توزيع العملاء</button></nav>
-      {tab==='assign' ? <section className="panel"><h2>توزيع العملاء على الموظفين</h2><label>الموظف<select value={assignEmployee} onChange={e=>setAssignEmployee(e.target.value)}><option value="">اختر الموظف</option>{employees.map(emp=><option key={emp.id} value={emp.id}>{emp.full_name}</option>)}</select></label><label>الفرع<select value={assignBranch} onChange={e=>{setAssignBranch(e.target.value);setChosenCustomers([])}}><option>العشرين</option><option>الدقي</option></select></label><label>تاريخ التكليف<input type="date" value={assignDate} onChange={e=>setAssignDate(e.target.value)}/></label><label>عدد المكالمات للموظف<input type="number" min="1" max="1000" value={callQuota} onChange={e=>setCallQuota(e.target.value)}/></label><div className="stats"><div className="stat"><strong>{assignmentStats.total}</strong><span>إجمالي عملاء الفرع</span></div><div className="stat"><strong>{assignmentStats.assigned}</strong><span>تم توزيعهم</span></div><div className="stat"><strong>{assignmentStats.remaining}</strong><span>متبقي للتوزيع</span></div></div><button disabled={busy||!assignEmployee||!employees.length} onClick={randomAssignCustomers}>اسند {callQuota||0} رقم جديد للموظف تلقائيًا</button><p className="muted">النظام يستبعد كل عميل سبق إسناده لهذا الموظف، ويمنع تكرار الرقم في نفس اليوم مع موظف آخر.</p><p>أو حدد العملاء يدويًا:</p><div className="list">{customers.filter(c=>c.branch===assignBranch).map(c=><label className="customer" key={c.id}><input type="checkbox" checked={chosenCustomers.includes(c.id)} onChange={e=>setChosenCustomers(v=>e.target.checked?[...v,c.id]:v.filter(id=>id!==c.id))}/><div className="grow"><b>{c.name||'بدون اسم'}</b><span>{c.phone}</span><small>{c.area||c.address||''}</small></div></label>)}{!customers.some(c=>c.branch===assignBranch)&&<div className="empty">لا يوجد عملاء مسجلون لهذا الفرع حالياً. استورد ملف العملاء أولاً وتأكد من تحديد الفرع.</div>}</div><button disabled={busy||!assignEmployee||!chosenCustomers.length} onClick={assignCustomers}>توزيع {chosenCustomers.length} عميل</button></section> : tab==='import' ? <section className="panel"><h2>إضافة عملاء من Excel</h2><p>ارفع ملف Excel وسيتم إدخال الأرقام الجديدة فقط، مع احتساب المكرر وغير الصالح من خلال قاعدة البيانات.</p><label>فرع الملف<select value={importBranch} onChange={e=>setImportBranch(e.target.value)}><option value="العشرين">العشرين</option><option value="الدقي">الدقي</option></select></label><p className="muted">سيتم تسجيل كل العملاء في الفرع المختار هنا، إلا إذا كان الملف يحتوي على عمود فرع محدد.</p><label className="file">اختيار ملف .xlsx أو .xls<input type="file" accept=".xlsx,.xls,.csv" onChange={e=>setFile(e.target.files?.[0]||null)}/></label>{file&&<p className="muted">{file.name}</p>}<button disabled={!file||busy} onClick={importExcel}>{busy?'جاري الاستيراد...':'ابدأ الاستيراد'}</button>{importResult&&<div className="result"><b>ملخص الاستيراد</b><p>جديد: {importResult.inserted??importResult.new_count??'—'}</p><p>مكرر: {importResult.duplicates??importResult.duplicate_count??'—'}</p><p>غير صالح: {importResult.invalid??importResult.invalid_count??'—'}</p></div>}</section> :
+      <nav className="tabs"><button className={tab==='home'?'active':''} onClick={()=>setTab('home')}>العملاء</button><button className={tab==='import'?'active':''} onClick={()=>setTab('import')}>استيراد Excel</button><button className={tab==='assign'?'active':''} onClick={()=>setTab('assign')}>توزيع العملاء</button><button className={tab==='noanswer'?'active':''} onClick={()=>setTab('noanswer')}>لم يردوا</button><button className={tab==='blocked'?'active':''} onClick={()=>setTab('blocked')}>حظر الأرقام</button></nav>
+      {tab==='noanswer' ? <section className="panel"><h2>إعادة توزيع العملاء اللي مردّوش</h2><p className="muted">حدد العملاء اللي حالتهم «لم يرد»، واختار موظفًا آخر. هيتنقلوا له كمكالمات جديدة.</p><label>الموظف الجديد<select value={reassignEmployee} onChange={e=>setReassignEmployee(e.target.value)}><option value="">اختر الموظف</option>{employees.map(emp=><option key={emp.id} value={emp.id}>{emp.full_name}</option>)}</select></label><div className="list">{noAnswerTasks.map(a=><label className="customer" key={a.id}><input type="checkbox" checked={selectedNoAnswer.includes(a.id)} onChange={e=>setSelectedNoAnswer(v=>e.target.checked?[...v,a.id]:v.filter(id=>id!==a.id))}/><div className="grow"><b>{a.customers?.name||'عميل'}</b><span>{a.customers?.phone||''}</span><small>الموظف الحالي: {employees.find(x=>x.id===a.employee_id)?.full_name||'موظف آخر'} · {a.customers?.branch||''}</small></div><span className="pill">لم يرد</span></label>)}{!noAnswerTasks.length&&<div className="empty">لا توجد أرقام بحالة «لم يرد» حاليًا.</div>}</div><button disabled={busy||!reassignEmployee||!selectedNoAnswer.length} onClick={reassignNoAnswer}>إعادة إسناد {selectedNoAnswer.length} عميل</button></section> : tab==='blocked' ? <section className="panel"><h2>حظر أرقام الهاتف</h2><p className="muted">الرقم المحظور يختفي من مهام الموظفين، ولا يدخل في أي توزيع جديد حتى لو كان مكررًا في ملف العملاء.</p><form onSubmit={addBlockedPhone}><label>رقم الهاتف<input type="tel" value={blockPhoneInput} onChange={e=>setBlockPhoneInput(e.target.value)} placeholder="01xxxxxxxxx" required/></label><label>سبب الحظر (اختياري)<input value={blockReason} onChange={e=>setBlockReason(e.target.value)} placeholder="مثلاً: طلب عدم الاتصال"/></label><button disabled={busy}>حظر الرقم</button></form><h3>الأرقام المحظورة ({blockedPhones.length})</h3><div className="list">{blockedPhones.map(b=><article className="customer" key={b.normalized_phone}><div className="grow"><b>{b.phone_display}</b><small>{b.reason||'بدون سبب مسجل'}</small></div><button className="smallbtn" disabled={busy} onClick={()=>removeBlockedPhone(b.normalized_phone)}>إلغاء الحظر</button></article>)}{!blockedPhones.length&&<div className="empty">لا توجد أرقام محظورة.</div>}</div></section> : {tab==='assign' ? <section className="panel"><h2>توزيع العملاء على الموظفين</h2><label>الموظف<select value={assignEmployee} onChange={e=>setAssignEmployee(e.target.value)}><option value="">اختر الموظف</option>{employees.map(emp=><option key={emp.id} value={emp.id}>{emp.full_name}</option>)}</select></label><label>الفرع<select value={assignBranch} onChange={e=>{setAssignBranch(e.target.value);setChosenCustomers([])}}><option>العشرين</option><option>الدقي</option></select></label><label>تاريخ التكليف<input type="date" value={assignDate} onChange={e=>setAssignDate(e.target.value)}/></label><label>عدد المكالمات للموظف<input type="number" min="1" max="1000" value={callQuota} onChange={e=>setCallQuota(e.target.value)}/></label><div className="stats"><div className="stat"><strong>{assignmentStats.total}</strong><span>إجمالي عملاء الفرع</span></div><div className="stat"><strong>{assignmentStats.assigned}</strong><span>تم توزيعهم</span></div><div className="stat"><strong>{assignmentStats.remaining}</strong><span>متبقي للتوزيع</span></div></div><button disabled={busy||!assignEmployee||!employees.length} onClick={randomAssignCustomers}>اسند {callQuota||0} رقم جديد للموظف تلقائيًا</button><p className="muted">النظام يستبعد كل عميل سبق إسناده لهذا الموظف، ويمنع تكرار الرقم في نفس اليوم مع موظف آخر.</p><p>أو حدد العملاء يدويًا:</p><div className="list">{customers.filter(c=>c.branch===assignBranch&&!blockedPhones.some(b=>b.normalized_phone===normalizePhone(c.phone))).map(c=><label className="customer" key={c.id}><input type="checkbox" checked={chosenCustomers.includes(c.id)} onChange={e=>setChosenCustomers(v=>e.target.checked?[...v,c.id]:v.filter(id=>id!==c.id))}/><div className="grow"><b>{c.name||'بدون اسم'}</b><span>{c.phone}</span><small>{c.area||c.address||''}</small></div></label>)}{!customers.some(c=>c.branch===assignBranch&&!blockedPhones.some(b=>b.normalized_phone===normalizePhone(c.phone)))&&<div className="empty">لا يوجد عملاء مسجلون لهذا الفرع حالياً. استورد ملف العملاء أولاً وتأكد من تحديد الفرع.</div>}</div><button disabled={busy||!assignEmployee||!chosenCustomers.length} onClick={assignCustomers}>توزيع {chosenCustomers.length} عميل</button></section> : tab==='import' ? <section className="panel"><h2>إضافة عملاء من Excel</h2><p>ارفع ملف Excel وسيتم إدخال الأرقام الجديدة فقط، مع احتساب المكرر وغير الصالح من خلال قاعدة البيانات.</p><label>فرع الملف<select value={importBranch} onChange={e=>setImportBranch(e.target.value)}><option value="العشرين">العشرين</option><option value="الدقي">الدقي</option></select></label><p className="muted">سيتم تسجيل كل العملاء في الفرع المختار هنا، إلا إذا كان الملف يحتوي على عمود فرع محدد.</p><label className="file">اختيار ملف .xlsx أو .xls<input type="file" accept=".xlsx,.xls,.csv" onChange={e=>setFile(e.target.files?.[0]||null)}/></label>{file&&<p className="muted">{file.name}</p>}<button disabled={!file||busy} onClick={importExcel}>{busy?'جاري الاستيراد...':'ابدأ الاستيراد'}</button>{importResult&&<div className="result"><b>ملخص الاستيراد</b><p>جديد: {importResult.inserted??importResult.new_count??'—'}</p><p>مكرر: {importResult.duplicates??importResult.duplicate_count??'—'}</p><p>غير صالح: {importResult.invalid??importResult.invalid_count??'—'}</p></div>}</section> :
       <section><input className="search" placeholder="ابحث بالاسم أو رقم الهاتف..." value={search} onChange={e=>setSearch(e.target.value)}/><div className="list">{visibleCustomers.map(c=><article className="customer" key={c.id}><div className="avatar">{(c.name||'؟').slice(0,1)}</div><div className="grow"><b>{c.name||'بدون اسم'}</b><span>{c.phone}</span><small>{[c.area,c.address].filter(Boolean).join(' · ')||'لا يوجد عنوان'}</small></div><span className="pill">{c.branch||'غير محدد'}</span></article>)}{!visibleCustomers.length&&<div className="empty">لا توجد نتائج</div>}</div></section>}
     </> : <>
       <section className="welcome"><span>مهامي اليومية</span><h1>أهلاً {profile?.full_name||''} 👋</h1><p>سجّل نتيجة كل مكالمة بعد الانتهاء منها.</p></section>
