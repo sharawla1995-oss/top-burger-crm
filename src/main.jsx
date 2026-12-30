@@ -95,7 +95,7 @@ function App() {
       const eligible=allCustomers.filter(x=>!employeeHistory.has(x.id)&&!todayAssigned.has(x.id))
       for(let i=eligible.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[eligible[i],eligible[j]]=[eligible[j],eligible[i]]}
       const chosen=eligible.slice(0,Number(callQuota))
-      if(!chosen.length){setNotice('الموظف خلّص كل أرقام الفرع المتاحة له، ومفيش أرقام جديدة بدون تكرار.');return}
+      if(!chosen.length){setNotice('الموظف خلّص كل أرقام الفرع المتاحة له، ومفيش أرقام جديدة بدون تكرار.');setBusy(false);return}
       const rows=chosen.map(customer=>({customer_id:customer.id,employee_id:assignEmployee,assigned_by:session.user.id,assigned_date:assignDate,status:'pending'}))
       const {error}=await supabase.from('daily_assignments').upsert(rows,{onConflict:'customer_id,assigned_date',ignoreDuplicates:true})
       if(error)throw error
