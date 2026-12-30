@@ -37,7 +37,7 @@ function App() {
     if(ce) setError('تعذر تحميل العملاء: '+ce.message)
     else setCustomers(cs||[])
     if(userData.role==='admin'){
-      const {data:es,error:ee}=await supabase.from('profiles').select('id,full_name,email,role,active').eq('role','employee').eq('active',true).order('full_name')
+      const {data:es,error:ee}=await supabase.from('profiles').select('id,full_name,role,active').eq('role','employee').eq('active',true).order('full_name')
       if(ee) setError('تعذر تحميل الموظفين: '+ee.message); else setEmployees(es||[])
     }
     const {data:as,error:ae} = await supabase.from('daily_assignments').select('*, customers(*)').order('assigned_date',{ascending:false}).limit(300)
