@@ -72,3 +72,9 @@ button:active{transform:scale(.98)}
 .home-actions button{min-height:52px;text-align:right;padding:14px 17px;background:#fff;color:#202a38;border:1px solid #e2e7ee;box-shadow:0 3px 12px #202a3808}
 .home-dashboard>.muted{line-height:1.8;padding:8px 3px}
 @media(min-width:520px){.home-actions{grid-template-columns:repeat(3,minmax(0,1fr))}.home-actions button{text-align:center}}
+
+
+/* Customer list pagination */
+.load-more{width:100%;min-height:50px;margin:14px 0 4px;background:#fff;color:#202a38;border:1px solid #dfe5ec;border-radius:14px;font-weight:800;box-shadow:0 4px 14px #202a3808}
+.load-more:disabled{opacity:.65}
+.end-list{text-align:center;color:#8a929e;font-size:11px;padding:14px 4px}
