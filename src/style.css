@@ -133,3 +133,18 @@ button:hover:not(:disabled){background:#345744}
 .alert{background:#fff1ee;color:#a74d3e}
 .close{background:#eef2ed;color:#4d5d52;box-shadow:none}
 footer{color:#9aa49c}
+
+
+/* Keep the customer directory inside the mobile viewport */
+.customers-page{display:block;width:100%;max-width:100%;min-width:0;overflow-x:clip}
+.customers-page .search{display:block;width:100%;max-width:100%;min-width:0}
+.customers-page .list{width:100%;max-width:100%;min-width:0}
+.customers-page .customer{width:100%;max-width:100%;min-width:0;overflow:hidden;align-items:center}
+.customers-page .customer .grow{flex:1 1 0;min-width:0;max-width:100%}
+.customers-page .customer .pill{flex:0 1 auto;max-width:34%;overflow:hidden;text-overflow:ellipsis}
+.customers-page .load-more{max-width:100%}
+@media(max-width:380px){
+ .customers-page .customer{gap:8px;padding:11px}
+ .customers-page .avatar{flex:0 0 34px;width:34px;height:34px}
+ .customers-page .customer .pill{font-size:9px;padding:4px 6px}
+}
