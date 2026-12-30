@@ -148,3 +148,7 @@ footer{color:#9aa49c}
  .customers-page .avatar{flex:0 0 34px;width:34px;height:34px}
  .customers-page .customer .pill{font-size:9px;padding:4px 6px}
 }
+
+
+/* PWA install action */
+.install-card{width:min(100% - 32px,420px);margin:0 auto 16px;padding:14px;border:1px solid #d8e2d8;border-radius:16px;background:#f4f7f1;text-align:center;box-sizing:border-box}.install-card p{margin:0 0 10px;color:#435449;font-size:14px}.install-card button{width:100%;border:0;border-radius:12px;padding:13px 16px;background:#607b68;color:#fff;font-weight:700;font-size:15px;cursor:pointer}
