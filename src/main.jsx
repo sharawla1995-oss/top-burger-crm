@@ -116,10 +116,17 @@ function App() {
     const blockedSet=new Set((blockedRows||[]).map(x=>x.normalized_phone))
     const safeIds=(chosenRows||[]).filter(x=>!blockedSet.has(normalizePhone(x.phone))).map(x=>x.id)
     if(!safeIds.length){setError('كل الأرقام المختارة محظورة.');setBusy(false);return}
-    const rows=safeIds.map(customer_id=>({customer_id,employee_id:assignEmployee,assigned_by:session.user.id,assigned_date:assignDate,status:'pending'}))
-    const {error}=await supabase.from('daily_assignments').upsert(rows,{onConflict:'customer_id,assigned_date',ignoreDuplicates:true})
-    if(error)setError('تعذر توزيع العملاء: '+error.message)
-    else{setNotice('تم توزيع '+safeIds.length+' عميل. الأرقام المحظورة لم يتم إسنادها، وأي عميل مسجل بالفعل في نفس التاريخ لن يتكرر.');setChosenCustomers([]);await loadData();await refreshAssignmentStats()}
+    const {data:existing,error:existingError}=await supabase.from('daily_assignments').select('id,customer_id,status').eq('assigned_date',assignDate).in('customer_id',safeIds)
+    if(existingError){setError('تعذر التحقق من المهام السابقة: '+existingError.message);setBusy(false);return}
+    const activeIds=new Set((existing||[]).filter(x=>x.status!=='removed').map(x=>x.customer_id))
+    const removedRows=(existing||[]).filter(x=>x.status==='removed'&&safeIds.includes(x.customer_id))
+    const reusableIds=new Set(removedRows.map(x=>x.customer_id))
+    const idsToInsert=safeIds.filter(id=>!activeIds.has(id)&&!reusableIds.has(id))
+    let writeError=null
+    if(removedRows.length){const {error}=await supabase.from('daily_assignments').update({employee_id:assignEmployee,assigned_by:session.user.id,status:'pending'}).in('id',removedRows.map(x=>x.id));writeError=error}
+    if(!writeError&&idsToInsert.length){const rows=idsToInsert.map(customer_id=>({customer_id,employee_id:assignEmployee,assigned_by:session.user.id,assigned_date:assignDate,status:'pending'}));const {error}=await supabase.from('daily_assignments').insert(rows);writeError=error}
+    if(writeError)setError('تعذر توزيع العملاء: '+writeError.message)
+    else{const assignedNow=idsToInsert.length+removedRows.length;setNotice('تم توزيع '+assignedNow+' عميل جديد. تم تخطي '+activeIds.size+' عميل مسند بالفعل في نفس اليوم، بدون تكرار.');setChosenCustomers([]);await loadData();await refreshAssignmentStats()}
     setBusy(false)
   }
   async function randomAssignCustomers(){
@@ -137,14 +144,14 @@ function App() {
       }
       const employeeHistory=new Set()
       for(let from=0;;from+=1000){
-        const {data,error}=await supabase.from('daily_assignments').select('customer_id').eq('employee_id',assignEmployee).range(from,from+999)
+        const {data,error}=await supabase.from('daily_assignments').select('customer_id').eq('employee_id',assignEmployee).neq('status','removed').range(from,from+999)
         if(error)throw error
         ;(data||[]).forEach(x=>employeeHistory.add(x.customer_id))
         if(!data||data.length<1000)break
       }
       const todayAssigned=new Set()
       for(let from=0;;from+=1000){
-        const {data,error}=await supabase.from('daily_assignments').select('customer_id').eq('assigned_date',assignDate).range(from,from+999)
+        const {data,error}=await supabase.from('daily_assignments').select('customer_id').eq('assigned_date',assignDate).neq('status','removed').range(from,from+999)
         if(error)throw error
         ;(data||[]).forEach(x=>todayAssigned.add(x.customer_id))
         if(!data||data.length<1000)break
@@ -153,10 +160,15 @@ function App() {
       for(let i=eligible.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[eligible[i],eligible[j]]=[eligible[j],eligible[i]]}
       const chosen=eligible.slice(0,Number(callQuota))
       if(!chosen.length){setNotice('الموظف خلّص كل أرقام الفرع المتاحة له، ومفيش أرقام جديدة بدون تكرار.');setBusy(false);return}
-      const rows=chosen.map(customer=>({customer_id:customer.id,employee_id:assignEmployee,assigned_by:session.user.id,assigned_date:assignDate,status:'pending'}))
-      const {error}=await supabase.from('daily_assignments').upsert(rows,{onConflict:'customer_id,assigned_date',ignoreDuplicates:true})
-      if(error)throw error
-      setNotice('تم إسناد '+chosen.length+' رقم جديد للموظف، بدون تكرار أي عميل سبق إسناده له.')
+      const chosenIds=chosen.map(x=>x.id)
+      const {data:existing,error:existingError}=await supabase.from('daily_assignments').select('id,customer_id,status').eq('assigned_date',assignDate).in('customer_id',chosenIds)
+      if(existingError)throw existingError
+      const removedRows=(existing||[]).filter(x=>x.status==='removed')
+      const reusableIds=new Set(removedRows.map(x=>x.customer_id))
+      const idsToInsert=chosenIds.filter(id=>!reusableIds.has(id))
+      if(removedRows.length){const {error}=await supabase.from('daily_assignments').update({employee_id:assignEmployee,assigned_by:session.user.id,status:'pending'}).in('id',removedRows.map(x=>x.id));if(error)throw error}
+      if(idsToInsert.length){const rows=idsToInsert.map(customer_id=>({customer_id,employee_id:assignEmployee,assigned_by:session.user.id,assigned_date:assignDate,status:'pending'}));const {error}=await supabase.from('daily_assignments').insert(rows);if(error)throw error}
+      setNotice('تم إسناد '+(idsToInsert.length+removedRows.length)+' رقم جديد للموظف، بدون تكرار أي عميل سبق إسناده له.')
       await loadData();await refreshAssignmentStats()
     }catch(e){setError('تعذر التوزيع التلقائي: '+e.message)}
     setBusy(false)
