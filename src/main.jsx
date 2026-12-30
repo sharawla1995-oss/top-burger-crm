@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createClient } from '@supabase/supabase-js'
-import * as XLSX from 'xlsx'
 import './style.css'
 
 const supabase = createClient(
@@ -54,6 +53,22 @@ function App() {
     return () => subscription.unsubscribe()
   },[])
   useEffect(() => { if(session) loadData() },[session])
+  useEffect(() => {
+    if (!session || profile?.role !== 'admin' || !['feedback','performance'].includes(tab)) return
+    let cancelled = false
+    ;(async () => {
+      const all=[]
+      for(let from=0;;from+=1000){
+        const {data,error}=await supabase.from('followups').select('*').order('created_at',{ascending:false}).range(from,from+999)
+        if(error){if(!cancelled)setError('تعذر تحميل سجل الفيدباك: '+error.message);break}
+        all.push(...(data||[]))
+        if(!data||data.length<1000)break
+      }
+      if(!cancelled)setFollowups(all)
+    })()
+    return () => { cancelled=true }
+  },[session,profile,tab])
+
   async function loadData() {
     setLoading(true); setError('')
     const {data:userData,error:userErr} = await supabase.from('profiles').select('*').eq('id',session.user.id).single()
@@ -69,9 +84,6 @@ function App() {
       if(ee) setError('تعذر تحميل الموظفين: '+ee.message); else setEmployees(es||[])
       const {data:bs,error:be}=await supabase.from('blocked_phones').select('*').order('created_at',{ascending:false})
       if(be) setError('تعذر تحميل قائمة الأرقام المحظورة: '+be.message); else setBlockedPhones(bs||[])
-      const allFollowups=[]
-      for(let from=0;;from+=1000){const {data:fs,error:fe}=await supabase.from('followups').select('*').order('created_at',{ascending:false}).range(from,from+999);if(fe){setError('تعذر تحميل سجل الفيدباك: '+fe.message);break}allFollowups.push(...(fs||[]));if(!fs||fs.length<1000)break}
-      setFollowups(allFollowups)
     }
     const allAssignments=[]
     for(let from=0;;from+=1000){const {data:as,error:ae}=await supabase.from('daily_assignments').select('*, customers(*)').order('assigned_date',{ascending:false}).range(from,from+999);if(ae){setError('تعذر تحميل المهام: '+ae.message);break}allAssignments.push(...(as||[]));if(!as||as.length<1000)break}
@@ -266,7 +278,7 @@ function App() {
     setBusy(false)
   }
   if(loading) return <main className="center"><div className="loader"/>جاري تحميل النظام...</main>
-  if(!session) return <main className="login-wrap"><div className="brand"><div className="logo">TB</div><h1>TOP BURGER</h1><p>إدارة ومتابعة العملاء</p></div>{installPrompt&&!appInstalled&&<div className="install-card"><p>ثبّت التطبيق على موبايلك وافتحه من الشاشة الرئيسية.</p><button type="button" onClick={installApp}>تثبيت TOP BURGER</button></div>}<form className="panel login" onSubmit={login}><h2>تسجيل الدخول</h2><label>البريد الإلكتروني<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="name@example.com"/></label><label>كلمة المرور<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required placeholder="••••••••"/></label><button disabled={busy}>{busy?'جاري الدخول...':'دخول'}</button>{error&&<p className="error">{error}</p>}<small>حسابات الموظفين ينشئها مدير النظام.</small></form></main>
+  if(!session) return <main className="login-wrap"><div className="brand"><div className="logo">TB</div><h1>TOP BURGER</h1><p>إدارة ومتابعة العملاء</p></div>{!appInstalled&&<div className="install-card"><p>لتثبيت TOP BURGER على أندرويد: افتح قائمة Chrome ⋮ ثم اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».</p>{installPrompt&&<button type="button" onClick={installApp}>تثبيت TOP BURGER الآن</button>}</div>}<form className="panel login" onSubmit={login}><h2>تسجيل الدخول</h2><label>البريد الإلكتروني<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="name@example.com"/></label><label>كلمة المرور<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required placeholder="••••••••"/></label><button disabled={busy}>{busy?'جاري الدخول...':'دخول'}</button>{error&&<p className="error">{error}</p>}<small>حسابات الموظفين ينشئها مدير النظام.</small></form></main>
   return <main className="app">
     <header className="topbar"><div><b>TOP BURGER</b><small>{profile?.full_name||session.user.email} · {isAdmin?'مدير النظام':'موظف'}</small></div><button className="ghost" onClick={logout}>خروج</button></header>
     {(error||notice)&&<div className={error?'alert':'notice'}>{error||notice}<button onClick={()=>{setError('');setNotice('')}}>×</button></div>}
