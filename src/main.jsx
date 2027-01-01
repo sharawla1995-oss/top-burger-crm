@@ -99,7 +99,7 @@ function App() {
     setLoading(false)
   }
   async function login(e){e.preventDefault();setBusy(true);setError('');const {error}=await supabase.auth.signInWithPassword({email,password});if(error)setError(error.message);setBusy(false)}
-  async function logout(){setError('');const {error}=await supabase.auth.signOut({scope:'local'});if(error)setError('تعذر تسجيل الخروج: '+error.message)}
+  async function logout(){setError('');setBusy(true);try{const {data,error:sessionError}=await supabase.auth.getSession();if(sessionError)throw sessionError;if(!data.session){setSession(null);setProfile(null);setCustomers([]);setAssignments([]);setLoading(false);setNotice('تم تسجيل الخروج من هذا الجهاز.');return}const {error}=await supabase.auth.signOut({scope:'local'});if(error){if(/session missing/i.test(error.message)){setSession(null);setProfile(null);setCustomers([]);setAssignments([]);setLoading(false);setNotice('تم إنهاء الجلسة المحلية على هذا الجهاز.')}else throw error}}catch(err){setError('تعذر تسجيل الخروج: '+(err?.message||String(err)))}finally{setBusy(false)}}
   async function createEmployee(e){
     e.preventDefault()
     setBusy(true);setError('');setNotice('')
