@@ -220,8 +220,10 @@ function App() {
     setBusy(true);setError('');setNotice('');setImportResult(null)
     try {
       const data = await file.arrayBuffer()
-      const wb = XLSX.read(data,{type:'array'})
+      const wb = XLSX.read(data)
+      if(!wb.SheetNames?.length) throw new Error('الملف لا يحتوي على ورقة بيانات قابلة للقراءة.')
       const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''})
+      if(!rows.length) throw new Error('الورقة الأولى فارغة أو لا تحتوي على صفوف بيانات.')
       const mapped = rows.map(r=>{
         const get = (...keys)=>{for(const k of keys){const found=Object.keys(r).find(x=>x.trim().toLowerCase()===k.toLowerCase());if(found && r[found]!== '')return String(r[found]).trim()}return ''}
         return {name:get('name','الاسم','اسم العميل','customer_name'),phone:get('phone','الهاتف','رقم الهاتف','موبايل','mobile','رقم التليفون'),address:get('address','العنوان'),area:get('area','المنطقة'),building:get('building','المبنى'),feature:get('feature','ملاحظات'),previous_count:Number(get('previous_count','عدد الطلبات')||0),branch:get('branch','الفرع')||importBranch}
