@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createClient } from '@supabase/supabase-js'
-import * as XLSX from 'xlsx'
 import './style.css'
 
 const supabase = createClient(
@@ -58,6 +57,14 @@ function App() {
     if (!session || profile?.role !== 'admin' || !['feedback','performance'].includes(tab)) return
     let cancelled = false
     ;(async () => {
+      const allAssignments=[]
+      for(let from=0;;from+=1000){
+        const {data,error}=await supabase.from('daily_assignments').select('*, customers(*)').order('assigned_date',{ascending:false}).range(from,from+999)
+        if(error){if(!cancelled)setError('تعذر تحميل سجل التكليفات: '+error.message);break}
+        allAssignments.push(...(data||[]))
+        if(!data||data.length<1000)break
+      }
+      if(!cancelled)setAssignments(allAssignments)
       const all=[]
       for(let from=0;;from+=1000){
         const {data,error}=await supabase.from('followups').select('*').order('created_at',{ascending:false}).range(from,from+999)
@@ -87,7 +94,7 @@ function App() {
       if(be) setError('تعذر تحميل قائمة الأرقام المحظورة: '+be.message); else setBlockedPhones(bs||[])
     }
     const allAssignments=[]
-    for(let from=0;;from+=1000){const {data:as,error:ae}=await supabase.from('daily_assignments').select('*, customers(*)').order('assigned_date',{ascending:false}).range(from,from+999);if(ae){setError('تعذر تحميل المهام: '+ae.message);break}allAssignments.push(...(as||[]));if(!as||as.length<1000)break}
+    for(let from=0;;from+=1000){const {data:as,error:ae}=await supabase.from('daily_assignments').select('*, customers(*)').neq('status','removed').order('assigned_date',{ascending:false}).range(from,from+999);if(ae){setError('تعذر تحميل المهام: '+ae.message);break}allAssignments.push(...(as||[]));if(!as||as.length<1000)break}
     setAssignments(allAssignments)
     setLoading(false)
   }
@@ -220,6 +227,7 @@ function App() {
     setBusy(true);setError('');setNotice('');setImportResult(null)
     try {
       const data = await file.arrayBuffer()
+      const XLSX = await import('xlsx')
       const wb = XLSX.read(data)
       if(!wb.SheetNames?.length) throw new Error('الملف لا يحتوي على ورقة بيانات قابلة للقراءة.')
       const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''})
