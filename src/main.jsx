@@ -99,7 +99,7 @@ function App() {
     setLoading(false)
   }
   async function login(e){e.preventDefault();setBusy(true);setError('');const {error}=await supabase.auth.signInWithPassword({email,password});if(error)setError(error.message);setBusy(false)}
-  async function logout(){await supabase.auth.signOut()}
+  async function logout(){setError('');const {error}=await supabase.auth.signOut({scope:'local'});if(error)setError('تعذر تسجيل الخروج: '+error.message)}
   async function createEmployee(e){
     e.preventDefault()
     setBusy(true);setError('');setNotice('')
